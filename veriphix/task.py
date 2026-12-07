@@ -258,31 +258,35 @@ def preprocess_pattern(pattern: Pattern, observable: PauliString) -> tuple[Patte
     paulis = [observable[k] for k in range(len(observable))]  # stim's stub does not declare `PauliString.__iter__`
 
     for onode, pauli in zip(pattern.output_nodes, paulis, strict=True):
-        if not pauli in pauli_measurements:
-            raise TypeError("The final measurements must be Pauli measurements.")
+        # if pauli in pauli_measurements:
+            # output_nodes.append(onode)
+            # raise TypeError("The final measurements must be Pauli measurements.")
 
-        measurement = pauli_measurements.get(pauli, PauliMeasurement.X)
+        measurement = pauli_measurements.get(pauli)
 
         hadamard_pattern = Pattern(
             input_nodes=[0], output_nodes=[1], cmds=[Command.N(1), Command.E((0, 1)), Command.M(0), Command.X(1, {0})]
         )
 
         # if measurement is Z, transpile it to the XY plane by a Hadamard
-        # intiail new node index
+        # initial new node index
         new_node = max(pattern.output_nodes) + 1
         match measurement:
             case PauliMeasurement.Z:
-                classical_pattern, ma = classical_pattern.compose(hadamard_pattern, mapping={0: onode, 1: new_node})
-                print(classical_pattern.output_nodes, ma)
+                classical_pattern, _ = classical_pattern.compose(hadamard_pattern, mapping={0: onode, 1: new_node})
                 output_nodes.append(new_node)
                 classical_pattern.add(Command.M(node=new_node, measurement=Measurement.X))
 
-                # increment by 2 in case there are more Z measurements
+                # increment by 1 in case there are more Z measurements
                 new_node += 1
 
-            case _:
+            case PauliMeasurement.X | PauliMeasurement.Y:
                 output_nodes.append(onode)
                 classical_pattern.add(Command.M(node=onode, measurement=measurement))
+            # identity
+            case _:
+                classical_pattern.add(Command.M(node=onode, measurement=Measurement.X))
+                pass
 
     return classical_pattern, output_nodes
 

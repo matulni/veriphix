@@ -57,7 +57,7 @@ class TestVBOE:
         pattern = generate_hadamard_pattern()
         task = ObservableEstimation(pattern, observable=PauliString("X"), eps=1e-3)
         print(task.pattern)
-        input_state = [BasicStates.PLUS for _ in pattern.input_nodes]  # PLUS
+        input_state = [BasicStates.PLUS for _ in pattern.input_nodes]
         outcome = client.run_protocol(task, protocol, input_state, rng=fx_rng)
         assert protocol.decide(outcome, threshold=0)
 
