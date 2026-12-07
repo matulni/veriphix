@@ -12,11 +12,11 @@ from typing import TYPE_CHECKING, override
 
 import numpy as np
 import numpy.typing as npt
-from graphix import Command, Pattern, PauliMeasurement
+from graphix import Command, Measurement, Pattern, PauliMeasurement
 from stim import PauliString
 
 if TYPE_CHECKING:
-    from veriphix.outcome import ProtocolOutcome
+    from veriphix.verify.protocol import ProtocolOutcome
 
     type Observable = PauliString  # placeholder
 
@@ -77,12 +77,12 @@ class Task[_T: np.generic, _R: np.generic](ABC):  # noqa: UP049
         """
         ...
 
-    def aggregate_computation_results(self, outcome: ProtocolOutcome) -> _R:
+    def aggregate_computation_results(self, delegation_outcome: ProtocolOutcome) -> _R:
         """Return the aggregated result of the computation rounds.
 
         Parameters
         ----------
-        outcome : ProtocolOutcome
+        delegation_outcome : ProtocolOutcome
             The outcomes of the protocol.
 
         Returns
@@ -90,15 +90,15 @@ class Task[_T: np.generic, _R: np.generic](ABC):  # noqa: UP049
         _R
             The aggregated result.
         """
-        computation_results = self.extract_computation_results(outcome)
+        computation_results = self.extract_computation_results(delegation_outcome)
         return self.aggregate(computation_results)
 
-    def extract_computation_results(self, outcome: ProtocolOutcome) -> npt.NDArray[_T]:
+    def extract_computation_results(self, delegation_outcome: ProtocolOutcome) -> npt.NDArray[_T]:
         """Return the result of each computation round.
 
         Parameters
         ----------
-        outcome : ProtocolOutcome
+        delegation_outcome : ProtocolOutcome
             The outcomes of the protocol.
 
         Returns
@@ -106,10 +106,10 @@ class Task[_T: np.generic, _R: np.generic](ABC):  # noqa: UP049
         npt.NDArray[_T]
             The result of each computation round, in the order of the rows.
         """
-        nrows = outcome.nrows
-        row_idx = [row for row in range(nrows) if row not in outcome.test_rows]
-        col_idx = [outcome.node_col_mapping[node] for node in self.output_nodes]
-        output_outcomes = outcome.outcome_table[np.ix_(row_idx, col_idx)]
+        nrows = delegation_outcome.nrows
+        row_idx = [row for row in range(nrows) if row not in delegation_outcome.test_rows]
+        col_idx = [delegation_outcome.node_col_mapping[node] for node in self.output_nodes]
+        output_outcomes = delegation_outcome.outcome_table[np.ix_(row_idx, col_idx)]
         return self.analyze(output_outcomes)
 
 
@@ -164,10 +164,9 @@ class BQPComp(Task[np.bool, np.bool]):
         Returns
         -------
         np.bool
-            The majority vote outcome. `True` if strictly higher than half
-            of the decision bits equal 1. A tie results in `False`
+            The majority bit. A tie returns ``False``.
         """
-        return np.sum(comp_results) > len(comp_results) / 2
+        return 2 * np.sum(comp_results) > len(comp_results)
 
 
 class ObservableEstimation(Task[np.int_, np.float64]):
@@ -187,15 +186,10 @@ class ObservableEstimation(Task[np.int_, np.float64]):
     """
 
     observable: Observable
-    sign: int
     eps: float  # Currently not used
 
     def __init__(self, pattern: Pattern, observable: Observable, eps: float) -> None:
         self.observable = observable
-        if (sign := observable.sign) in (-1, 1):
-            self.sign = int(sign.real)
-        else:
-            raise ValueError("The observable must be a Hermitian operator.")
         self.eps = eps
         self.pattern, self.output_nodes = preprocess_pattern(pattern, observable)
 
@@ -215,7 +209,7 @@ class ObservableEstimation(Task[np.int_, np.float64]):
         npt.NDArray[np.int_]
             The eigenvalue, ``+1`` or ``-1``, of each round.
         """
-        return (-2 * (np.sum(bs, axis=1) % 2) + 1) * self.sign
+        return -2 * (np.sum(bs, axis=1) % 2) + 1
 
     @override
     def aggregate(self, comp_results: npt.NDArray[np.int_]) -> np.float64:
@@ -264,9 +258,41 @@ def preprocess_pattern(pattern: Pattern, observable: PauliString) -> tuple[Patte
     paulis = [observable[k] for k in range(len(observable))]  # stim's stub does not declare `PauliString.__iter__`
 
     for onode, pauli in zip(pattern.output_nodes, paulis, strict=True):
-        if pauli in pauli_measurements:
-            output_nodes.append(onode)
+        if not pauli in pauli_measurements:
+            raise TypeError("The final measurements must be Pauli measurements.")
+
         measurement = pauli_measurements.get(pauli, PauliMeasurement.X)
-        classical_pattern.add(Command.M(node=onode, measurement=measurement))
+
+        hadamard_pattern = Pattern(
+            input_nodes=[0], output_nodes=[1], cmds=[Command.N(1), Command.E((0, 1)), Command.M(0), Command.X(1, {0})]
+        )
+
+        # if measurement is Z, transpile it to the XY plane by a Hadamard
+        # intiail new node index
+        new_node = max(pattern.output_nodes) + 1
+        match measurement:
+            case PauliMeasurement.Z:
+                classical_pattern, ma = classical_pattern.compose(hadamard_pattern, mapping={0: onode, 1: new_node})
+                print(classical_pattern.output_nodes, ma)
+                output_nodes.append(new_node)
+                classical_pattern.add(Command.M(node=new_node, measurement=Measurement.X))
+
+                # increment by 2 in case there are more Z measurements
+                new_node += 1
+
+            case _:
+                output_nodes.append(onode)
+                classical_pattern.add(Command.M(node=onode, measurement=measurement))
 
     return classical_pattern, output_nodes
+
+    # pauli_measurements = {1: PauliMeasurement.X, 2: PauliMeasurement.Y, 3: PauliMeasurement.Z}
+    # paulis = [observable[k] for k in range(len(observable))]  # stim's stub does not declare `PauliString.__iter__`
+
+    # for onode, pauli in zip(pattern.output_nodes, paulis, strict=True):
+    #     if pauli in pauli_measurements:
+    #         output_nodes.append(onode)
+    #     measurement = pauli_measurements.get(pauli, PauliMeasurement.X)
+    #     classical_pattern.add(Command.M(node=onode, measurement=measurement))
+
+    # return classical_pattern, output_nodes
