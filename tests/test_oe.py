@@ -49,7 +49,7 @@ class TestVBOE:
 
     @pytest.mark.parametrize("flags", ALL_FLAGS)
     def test_probabilistic_OE(self, fx_rng: Generator, flags: SecretFlags) -> None:
-        "test OE in deterministic cases"
+        "test OE in statistical cases"
 
         client = Client(flags)
         protocol = VerificationProtocol(n_comp=500, n_test=10, strategy=FK12())
@@ -67,7 +67,4 @@ class TestVBOE:
 
 
 # TODO
-# test undeterministic but approx
-
-# hadamard, plus, 0
-# check multiple Z in the string
+# test multiple Z in the string and othe rpostprocessing issues
